@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Personal Orbits</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; color: #fff; font-family: 'Pretendard', sans-serif; }
+        canvas { display: block; cursor: crosshair; } 
+        .ui-text { position: absolute; pointer-events: none; z-index: 10; font-family: 'Courier New', monospace; font-size: 14px; letter-spacing: 0.1em; color: #00FF41; }
+        .top-left { top: 30px; left: 50px; }
+        .top-right { top: 30px; right: 50px; }
+        .main-ui { position: absolute; top: 100px; left: 50px; pointer-events: none; z-index: 10; }
+        .main-title { font-size: 1.6rem; font-weight: 700; letter-spacing: 0.2em; opacity: 0.9; margin: 0; text-transform: uppercase; }
+        .main-subtitle { font-size: 0.8rem; font-weight: 200; letter-spacing: 0.1em; opacity: 0.5; margin-top: 15px; }
+        
+        /* 하단 중앙 신원 정보 UI 패널 스타일 */
+        .bottom-center { 
+            bottom: 40px; 
+            left: 50%; 
+            transform: translateX(-50%); 
+            text-align: center; 
+            font-size: 16px; 
+            line-height: 1.8; 
+            text-shadow: 0 0 8px rgba(0, 255, 65, 0.6); 
+        }
+        
+        #loading { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; letter-spacing: 0.2em; transition: opacity 1s; }
+        .error-msg { color: #ff5555; font-size: 0.7rem; margin-top: 10px; opacity: 0.7; }
+    </style>
+</head>
+<body>
+    <div id="loading">
+        <div>LOADING ORBITS...</div>
+        <div id="error" class="error-msg"></div>
+    </div>
+    
+    <div class="ui-text top-left">CROWD SIM</div>
+    <div class="ui-text top-right">WALK TRACKER</div>
+
+    <div class="main-ui">
+        <h1 class="main-title">Personal Orbits</h1>
+        <p class="main-subtitle">Individuals moving along their own orbits, towards their own lives.</p>
+    </div>
+    <canvas id="canvas"></canvas>
+
+    <div id="info-panel" class="ui-text bottom-center" style="display: none;"></div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { alpha: false }); 
+        const loadingScreen = document.getElementById('loading');
+        const errorMsg = document.getElementById('error');
+        
+        let width, height;
+        const walkers = [];
+        const fov = 1500; 
+        
+        let cameraX = 0;
+        let cameraZ = 0;
+        let targetWalker = null;
+
+        const directions = ['se', 'sw', 'ne', 'nw'];
+        const config = {
+            se: { underscore: '__', ext: 'png', count: 21 },
+            sw: { underscore: '_', ext: 'png', count: 20 },
+            ne: { underscore: '__', ext: 'png', count: 21 },
+            nw: { underscore: '__', ext: 'png', count: 21 }
+        };
+        const images = { se: [], sw: [], ne: [], nw: [] };
+
+        // 다국적 이름 & 직업 데이터베이스 생성
+        const namesByRegion = [
+            { region: 'KR', names: ['김지훈', '이서연', '박민준', '최지우', '정우성', '강해린', '조현우', '윤서아', '임도현', '한소희'] },
+            { region: 'JP', names: ['佐藤健', '鈴木凛', '高橋海斗', '田中美咲', '伊藤葵', '渡辺翔太', '山本さくら', '中村蓮'] },
+            { region: 'US', names: ['James Smith', 'Emily Johnson', 'Michael Williams', 'Sarah Brown', 'David Jones', 'Jessica Davis', 'Daniel Garcia'] },
+            { region: 'CN', names: ['王伟', '李娜', '张敏', '刘伟', '陈静', '杨洋', '黄勇', '吴磊', '赵丽颖', '周杰伦'] },
+            { region: 'FR', names: ['Lucas Martin', 'Emma Bernard', 'Hugo Thomas', 'Chloe Robert', 'Louis Richard', 'Alice Dubois'] },
+            { region: 'DE', names: ['Maximilian Müller', 'Anna Schmidt', 'Lukas Schneider', 'Laura Fischer', 'Felix Weber', 'Julia Wagner'] },
+            { region: 'ES', names: ['Alejandro Garcia', 'Carmen Martinez', 'Daniel Lopez', 'Lucia Gonzalez', 'Carlos Rodriguez'] },
+            { region: 'RU', names: ['Иван Иванов', 'Мария Смирнова', 'Александр Попов', 'Анна Соколова', 'Дмитрий Волков'] },
+            { region: 'IN', names: ['Aarav Patel', 'Diya Sharma', 'Vihaan Singh', 'Ananya Gupta', 'Arjun Kumar', 'Ishaan Desai'] },
+            { region: 'AR', names: ['محمد علي', 'فاطمة حسن', 'أحمد محمود', 'عائشة حسين', 'عمر عبد الله', 'نورة سعود'] }
+        ];
+
+        const occupations = [
+            'Software Engineer', 'Teacher', 'Chef', 'Doctor', 'Farmer', 'Architect', 'Pilot',
+            'Barista', 'Data Scientist', 'Artist', 'Writer', 'Photographer', 'Musician',
+            'Accountant', 'Nurse', 'Police Officer', 'Firefighter', 'Librarian', 'Florist',
+            'Plumber', 'Electrician', 'Carpenter', 'Mechanic', 'Dentist', 'Pharmacist',
+            'Veterinarian', 'Graphic Designer', 'Journalist', 'Lawyer', 'Scientist',
+            'Astronomer', 'Geologist', 'Biologist', 'Mathematician', 'Historian', 'Philosopher',
+            'Sociologist', 'Psychologist', 'Therapist', 'Urban Planner', 'Translator',
+            'Baker', 'Jeweler', 'Watchmaker', 'Potter', 'Botanist', 'Ecologist', 'Tour Guide'
+        ];
+
+        // 랜덤 신원 정보 생성 함수
+        function getRandomIdentity() {
+            const regionData = namesByRegion[Math.floor(Math.random() * namesByRegion.length)];
+            const name = regionData.names[Math.floor(Math.random() * regionData.names.length)];
+            const age = Math.floor(Math.random() * (100 - 15 + 1)) + 15; // 15세 ~ 100세
+            const job = occupations[Math.floor(Math.random() * occupations.length)];
+            return { name, age, job };
+        }
+        
+        let bitmapCanvas = document.createElement('canvas');
+        let bitmapCtx = bitmapCanvas.getContext('2d', { alpha: true });
+        let vignetteCanvas = document.createElement('canvas');
+        let vignetteCtx = vignetteCanvas.getContext('2d', { alpha: true });
+        let tintCanvas = document.createElement('canvas');
+        let tintCtx = tintCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resize() {
+            let ratio = Math.min(window.devicePixelRatio || 1, 1.25);
+            
+            width = window.innerWidth;
+            height = window.innerHeight;
+            
+            canvas.width = width * ratio;
+            canvas.height = height * ratio;
+            canvas.style.width = width + 'px';
+            canvas.style.height = height + 'px';
+            
+            ctx.scale(ratio, ratio);
+            ctx.imageSmoothingEnabled = false; 
+            
+            bitmapCanvas.width = canvas.width;
+            bitmapCanvas.height = canvas.height;
+            vignetteCanvas.width = width;
+            vignetteCanvas.height = height;
+            
+            createBitmapOverlay(ratio);
+            createVignetteOverlay(); 
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function createBitmapOverlay(ratio) {
+            bitmapCtx.clearRect(0, 0, bitmapCanvas.width, bitmapCanvas.height);
+            bitmapCtx.fillStyle = 'rgba(255, 255, 255, 0.05)'; 
+            const step = 4 * ratio; 
+            const radius = 0.8 * ratio; 
+            for (let y = 0; y < bitmapCanvas.height; y += step) { 
+                for (let x = 0; x < bitmapCanvas.width; x += step) {
+                    bitmapCtx.beginPath();
+                    bitmapCtx.arc(x, y, radius, 0, Math.PI * 2);
+                    bitmapCtx.fill();
+                }
+            }
+        }
+
+        function createVignetteOverlay() {
+            vignetteCtx.clearRect(0, 0, width, height);
+            let gradient = vignetteCtx.createRadialGradient(
+                width / 2, height / 2, height * 0.4, 
+                width / 2, height / 2, height
+            );
+            gradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0.9)');
+            vignetteCtx.fillStyle = gradient;
+            vignetteCtx.fillRect(0, 0, width, height);
+        }
+
+        function createBlobMatrixCanvas(inputImage) {
+            const w = inputImage.width;
+            const h = inputImage.height;
+
+            const off = document.createElement("canvas");
+            off.width = w; off.height = h;
+            const octx = off.getContext("2d", { willReadFrequently: true });
+            octx.drawImage(inputImage, 0, 0);
+            const data = octx.getImageData(0,0,w,h).data;
+
+            const dotCanvas = document.createElement("canvas");
+            dotCanvas.width = w; dotCanvas.height = h;
+            const dctx = dotCanvas.getContext("2d", { willReadFrequently: true });
+            dctx.fillStyle = "white";
+
+            const step = 4;        
+            const dotRadius = 3.0; 
+            const validPts = [];
+
+            for (let y = 0; y < h; y += step) {
+                for (let x = 0; x < w; x += step) {
+                    const index = (y * w + x) * 4;
+                    if (data[index + 3] > 128) {
+                        const jx = (Math.random() - 0.5) * step * 0.8;
+                        const jy = (Math.random() - 0.5) * step * 0.8;
+                        const px = x + jx;
+                        const py = y + jy;
+                        validPts.push([px, py]);
+
+                        const rr = dotRadius * (0.8 + Math.random() * 0.4);
+                        dctx.beginPath();
+                        dctx.arc(px, py, rr, 0, Math.PI * 2);
+                        dctx.fill();
+                    }
+                }
+            }
+
+            const holeCount = 12;
+            dctx.globalCompositeOperation = "destination-out";
+            for (let i = 0; i < holeCount; i++) {
+                if (validPts.length === 0) break;
+                const pt = validPts[Math.floor(Math.random() * validPts.length)];
+                const hr = dotRadius * (1.0 + Math.random() * 1.5); 
+                dctx.beginPath();
+                dctx.arc(pt[0], pt[1], hr, 0, Math.PI * 2);
+                dctx.fill();
+            }
+            dctx.globalCompositeOperation = "source-over";
+
+            const blurCanvas = document.createElement("canvas");
+            blurCanvas.width = w; blurCanvas.height = h;
+            const bctx = blurCanvas.getContext("2d", { willReadFrequently: true });
+            bctx.filter = "blur(2px)";
+            bctx.drawImage(dotCanvas, 0, 0);
+
+            const finalId = bctx.getImageData(0, 0, w, h);
+            const fd = finalId.data;
+            const thr = 110;
+            for (let i = 0; i < fd.length; i += 4) {
+                if (fd[i + 3] > thr) {
+                    fd[i] = 255; fd[i + 1] = 255; fd[i + 2] = 255; fd[i + 3] = 255;
+                } else {
+                    fd[i + 3] = 0;
+                }
+            }
+            bctx.putImageData(finalId, 0, 0);
+
+            const bakedCanvas = document.createElement("canvas");
+            bakedCanvas.width = w + 30; 
+            bakedCanvas.height = h + 30;
+            const bakedCtx = bakedCanvas.getContext("2d");
+            
+            bakedCtx.shadowBlur = 12;
+            bakedCtx.shadowColor = 'rgba(255, 255, 255, 0.9)'; 
+            bakedCtx.drawImage(blurCanvas, 15, 15); 
+            
+            return bakedCanvas; 
+        }
+
+        function loadAssets(callback) {
+            let loaded = 0;
+            const total = Object.values(config).reduce((a, b) => a + b.count, 0);
+
+            directions.forEach(dir => {
+                const c = config[dir];
+                for (let i = 0; i < c.count; i++) {
+                    const img = new Image();
+                    const num = String(i).padStart(5, '0');
+                    img.src = `assets/sprite_${dir}${c.underscore}${num}.${c.ext}`; 
+                    
+                    img.onload = () => {
+                        const dotMatrixCanvas = createBlobMatrixCanvas(img);
+                        images[dir].push(dotMatrixCanvas);
+                        loaded++;
+                        if (loaded === total) onAllLoaded();
+                    };
+                    img.onerror = () => {
+                        console.error(`Missing: ${img.src}`);
+                        loaded++; 
+                        if (loaded === total) onAllLoaded();
+                    };
+                }
+            });
+
+            function onAllLoaded() {
+                loadingScreen.style.opacity = '0';
+                setTimeout(() => loadingScreen.remove(), 1000);
+                callback();
+            }
+        }
+
+        class Walker {
+            constructor() {
+                this.init();
+                this.frameIndex = Math.random() * 20;
+                
+                // 생성될 때마다 이 사람만의 고유한 신원 정보를 부여받습니다.
+                const identity = getRandomIdentity();
+                this.name = identity.name;
+                this.age = identity.age;
+                this.job = identity.job;
+            }
+
+            init() {
+                this.x = cameraX + (Math.random() - 0.5) * 6000;
+                this.z = cameraZ + (Math.random() - 0.5) * 6000;
+                this.y = 500; 
+                
+                this.dir = directions[Math.floor(Math.random() * 4)];
+                
+                this.animSpeed = 0.09; 
+                this.moveSpeed = 0.5 + Math.random() * 0.3; 
+                
+                const moveDist = this.moveSpeed * 0.707; 
+
+                if (this.dir === 'se') { this.vx = moveDist; this.vz = -moveDist; }      
+                else if (this.dir === 'sw') { this.vx = -moveDist; this.vz = -moveDist; }
+                else if (this.dir === 'ne') { this.vx = moveDist; this.vz = moveDist; }  
+                else if (this.dir === 'nw') { this.vx = -moveDist; this.vz = moveDist; } 
+                
+                this.isActive = false;
+                
+                this.inactiveAlpha = [0.1, 0.2, 0.3][Math.floor(Math.random() * 3)];
+                this.color = ['#FFD943', '#95FF43', '#43CDFF', '#FF82C3', '#C58EFF'][Math.floor(Math.random() * 5)];
+            }
+
+            update() {
+                this.x += this.vx;
+                this.z += this.vz;
+                this.frameIndex += this.animSpeed;
+
+                const viewDistX = 3500;
+                const viewDistZ = 3500;
+
+                if (this.x > cameraX + viewDistX) this.x -= viewDistX * 2;
+                else if (this.x < cameraX - viewDistX) this.x += viewDistX * 2;
+                if (this.z > cameraZ + viewDistZ) this.z -= viewDistZ * 2;
+
+                const relativeZ = this.z - cameraZ;
+                const scale = fov / (fov + relativeZ);
+                const py = this.y * scale + height / 2 - 200; 
+
+                if (py > height - 100 || relativeZ < -200) {
+                    this.z += viewDistZ * 1.5; 
+                    this.x = cameraX + (Math.random() - 0.5) * 6000;
+                }
+            }
+
+            draw() {
+                const relativeX = this.x - cameraX;
+                const relativeZ = this.z - cameraZ;
+                const scale = fov / (fov + relativeZ);
+                
+                if (scale <= 0) return;
+
+                const px = relativeX * scale + width / 2;
+                const py = this.y * scale + height / 2 - 200; 
+                
+                const frame = Math.floor(this.frameIndex) % config[this.dir].count;
+                const img = images[this.dir][frame];
+
+                if (!img) return;
+
+                const displayScale = scale * 0.35;
+                this.screenPos = { x: px, y: py, w: img.width * displayScale, h: img.height * displayScale, z: relativeZ };
+
+                ctx.save();
+                
+                ctx.translate(px, py);
+                ctx.scale(displayScale, displayScale);
+
+                if (this.isActive) {
+                    tintCanvas.width = img.width;
+                    tintCanvas.height = img.height;
+                    tintCtx.clearRect(0, 0, tintCanvas.width, tintCanvas.height);
+                    tintCtx.drawImage(img, 0, 0);
+                    tintCtx.globalCompositeOperation = 'source-in'; 
+                    tintCtx.fillStyle = this.color;
+                    tintCtx.fillRect(0, 0, tintCanvas.width, tintCanvas.height);
+                    tintCtx.globalCompositeOperation = 'source-over'; 
+                    
+                    const time = Date.now() * 0.0015;
+                    const rX = Math.sin(time) * 2;
+                    const cX = Math.cos(time) * 2;
+                    
+                    ctx.globalCompositeOperation = 'screen'; 
+                    ctx.globalAlpha = 0.4; 
+                    
+                    ctx.drawImage(tintCanvas, -img.width / 2 + rX, -img.height + 15);
+                    ctx.drawImage(tintCanvas, -img.width / 2 + cX, -img.height + 15);
+                    
+                    ctx.globalAlpha = 1.0;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = this.color;
+                    ctx.drawImage(tintCanvas, -img.width / 2, -img.height + 15);
+                    
+                } else {
+                    ctx.globalAlpha = this.inactiveAlpha;
+                    ctx.drawImage(img, -img.width / 2, -img.height + 15);
+                }
+
+                ctx.restore();
+            }
+        }
+
+        const infoPanel = document.getElementById('info-panel');
+
+        canvas.addEventListener('mousedown', (e) => {
+            const mx = e.clientX;
+            const my = e.clientY;
+            let clickedOne = null;
+            
+            const sorted = [...walkers].sort((a, b) => a.screenPos.z - b.screenPos.z);
+
+            for (let w of sorted) {
+                if (w.screenPos &&
+                    mx > w.screenPos.x - w.screenPos.w/2 && mx < w.screenPos.x + w.screenPos.w/2 &&
+                    my > w.screenPos.y - w.screenPos.h && my < w.screenPos.y) {
+                    clickedOne = w;
+                    break;
+                }
+            }
+
+            if (clickedOne) {
+                walkers.forEach(w => w.isActive = false);
+                clickedOne.isActive = true;
+                targetWalker = clickedOne;
+
+                // 클릭된 사람의 신원 정보를 HTML 패널에 업데이트하여 띄웁니다.
+                infoPanel.style.display = 'block';
+                infoPanel.style.color = clickedOne.color;
+                infoPanel.style.textShadow = `0 0 8px ${clickedOne.color}`;
+                infoPanel.innerHTML = `NAME: ${clickedOne.name}<br>AGE: ${clickedOne.age}<br>OCCUPATION: ${clickedOne.job.toUpperCase()}`;
+            }
+        });
+
+        function drawOverlay() {
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0); 
+            ctx.drawImage(bitmapCanvas, 0, 0);
+            ctx.restore();
+            
+            ctx.drawImage(vignetteCanvas, 0, 0);
+        }
+
+        loadAssets(() => {
+            for (let i = 0; i < 40; i++) walkers.push(new Walker());
+
+            function animate() {
+                ctx.fillStyle = '#000';
+                ctx.fillRect(0, 0, width, height);
+                
+                if (targetWalker) {
+                    const dx = targetWalker.x - cameraX;
+                    const dz = targetWalker.z - 300 - cameraZ;
+                    
+                    const deadX = 800; 
+                    const deadZ = 800; 
+
+                    if (dx > deadX) cameraX += (dx - deadX) * 0.05;
+                    if (dx < -deadX) cameraX += (dx + deadX) * 0.05;
+                    
+                    if (dz > deadZ) cameraZ += (dz - deadZ) * 0.05;
+                    if (dz < -deadZ) cameraZ += (dz + deadZ) * 0.05;
+                }
+
+                walkers.sort((a, b) => b.z - a.z);
+                walkers.forEach(w => { w.update(); w.draw(); });
+                
+                drawOverlay();
+                
+                requestAnimationFrame(animate);
+            }
+            animate();
+        });
+    </script>
+</body>
+</html>
